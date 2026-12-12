@@ -460,6 +460,7 @@ if(RANDOMX_CIFRA_BUILD)
     target_link_libraries(cifra-security-tests PRIVATE randomx-cifra-lib)
     set_property(TARGET cifra-security-tests PROPERTY CXX_STANDARD 11)
     foreach(symbol rx_direct_mlock rx_direct_mlockall rx_secure_alloc rx_secure_alloc_secret
+        rx_dma_reservation_acquire rx_dma_reservation_release
         syscall getrlimit rx_direct_getrandom rx_direct_clock_gettime rx_dma_preflight
         _ZN5cifra3tpm21next_hardware_counterEv _ZN7rxargon13physical_cpusEj)
       target_link_libraries(cifra-security-tests PRIVATE "-Wl,--wrap=${symbol}")

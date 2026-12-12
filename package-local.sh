@@ -9,7 +9,7 @@ release=${2:-"$src/../release/RandomX-Cifra-RXCIFR15-v0.17-linux-x86_64"}
 for f in randomx-cifra librandomx.a librandomx-cifra.a; do
     [ -f "$build/$f" ] || { echo "Artefato ausente: $build/$f; rode make -f Makefile.cifra all." >&2; exit 1; }
 done
-docs='README-CIFRA.md README-WAV-28.md protocol.md equacoes-cifra-v0.17.md EQUACOES-WAV-28.md TPM-COUNTER.md SECURITY-MEMORY.md VALIDACAO.md CHANGELOG.md'
+docs='DEPLOYMENT-DMA.md README-CIFRA.md README-WAV-28.md protocol.md equacoes-cifra-v0.17.md EQUACOES-WAV-28.md TPM-COUNTER.md SECURITY-MEMORY.md VALIDACAO.md CHANGELOG.md'
 for f in $docs install.sh LICENSE LICENSE-CIFRA sdk-headers.txt; do test -f "$src/$f"; done
 while IFS= read -r h; do test -f "$src/$h"; done < "$src/sdk-headers.txt"
 mkdir -p -- "$(dirname -- "$release")"
@@ -27,9 +27,9 @@ install -m 0755 "$src/install.sh" "$stage/"
 (cd "$src" && {
     printf '%s\0' Makefile.cifra CMakeLists.txt sdk-headers.txt LICENSE LICENSE-CIFRA install.sh package-local.sh
     for f in $docs; do printf '%s\0' "$f"; done
-    for dir in cifra src tests tools doc; do
+    for dir in cifra src tests tools doc kernel; do
         [ -d "$dir" ] || continue
-        find "$dir" -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name '*.S' -o -name '*.s' -o -name '*.asm' -o -name '*.py' -o -name '*.md' -o -name '*.txt' \) ! -path '*/.*' -print0
+        find "$dir" -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name '*.S' -o -name '*.s' -o -name '*.asm' -o -name '*.patch' -o -name '*.py' -o -name '*.md' -o -name '*.txt' \) ! -path '*/.*' -print0
     done
 } | tar --null -T - -cf "$stage/source.tar")
 tar -xf "$stage/source.tar" -C "$stage/source"
