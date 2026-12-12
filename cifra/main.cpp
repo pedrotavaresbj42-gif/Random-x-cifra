@@ -153,7 +153,7 @@ rxsecure::Array<uint8_t,32> read_pepper_pipe(const std::string& value,const Chec
 constexpr const char* cipher_version="v0.17";
 constexpr const char* container_format="RXCIFR15";
 void identify(){
-    std::cout<<"RandomX-Cifra "<<cipher_version<<" | "<<container_format<<" | WAV\n";
+    std::cout<<"RandomX-Cifra "<<cipher_version<<" | "<<container_format<<" | WAV | reserva DMA R3 obrigatoria\n";
 }
 void help(){identify();std::cout<<R"(
 
@@ -242,10 +242,13 @@ static int run_main(int argc,char** argv){
             rxargon::Operation admission;
             struct Region {
                 void* p;
-                explicit Region(size_t n):p(rxsecure::allocate(n)){}
-                ~Region(){rx_secure_free(p);}
+                size_t size;
+                explicit Region(size_t n):p(rx_dma_reservation_acquire(n)),size(n){
+                    if(!p)throw std::runtime_error("Reserva DMA R3 do cache indisponivel; sem fallback");
+                }
+                ~Region(){rx_dma_reservation_release(p,size);}
             } cache(256*1024*1024);
-            std::cout<<"Protecoes obrigatorias ativas; Argon2id e cache puderam ser bloqueados simultaneamente.\n";
+            std::cout<<"Reservas DMA R3 da matriz e do cache adquiridas simultaneamente.\n";
             return 0;
         }
         Args args(argc,argv);
