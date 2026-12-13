@@ -174,6 +174,7 @@ void help(){identify();std::cout<<R"(
   seal --in original --out segredo.rxc --key chave.bin --target-out segredo.target
        --iv-user usuario.iv --iv-state contadores.ivlog
        [--salt salt.bin] [--block bloco.bin] [--cover-wav original.wav] [--portable]
+       [--kdf-profile gpu-stream29]
   unlock --in segredo.rxc|audio.wav --out recuperado --key chave.bin --target segredo.target
          [--portable]
   info --in arquivo.rxc
@@ -225,6 +226,7 @@ Nao ha opcao para desligar essas protecoes. Falhas impedem a operacao.
 --security-check testa as protecoes e a alocacao simultanea de Argon2id/cache.
 --prepare-sleep PID cancela a operacao local e espera a confirmacao de limpeza.
 --portable seleciona interpretador e AES por software, com o mesmo protocolo.
+--kdf-profile gpu-stream29 habilita o perfil experimental #29 para novos arquivos.
 Arquivos: ate 64 MiB. Saidas novas, sem sobrescrita. Nao ha busca publica.
 seal adiciona padding aleatorio via HTTPS; unlock remove o padding sem rede.
 seal --cover-wav original.wav aplica o envelope do WAV PCM ao RXCIFR15.
@@ -349,7 +351,10 @@ static int run_main(int argc,char** argv){
             std::cout<<"Ficha individual criada para "<<args.get("--day")<<", grupo "<<group<<", usuario "<<user<<".\n";return 0;
         }
         if(command=="seal"){
-            args.allow({"--in","--out","--key","--target-out","--iv-user","--iv-state","--salt","--block","--cover-wav"});
+            args.allow({"--in","--out","--key","--target-out","--iv-user","--iv-state","--salt","--block","--cover-wav","--kdf-profile"});
+            const bool profile29=args.has("--kdf-profile");
+            if(profile29&&args.get("--kdf-profile")!="gpu-stream29")
+                throw std::invalid_argument("Perfil KDF desconhecido; use gpu-stream29 ou omita --kdf-profile");
             const auto& output=args.get("--out");const auto& target_path=args.get("--target-out");
             if(output==target_path)throw std::invalid_argument("Ciphertext e target precisam de arquivos separados");
             const auto& state_path=args.get("--iv-state");
@@ -363,7 +368,7 @@ static int run_main(int argc,char** argv){
             output_check();
             cifra::Access access;
             auto assignment=cifra::IvAssignment::parse(read_file(args.get("--iv-user"),cifra::IV_ASSIGNMENT_SIZE,output_check));
-            cifra::Envelope e;Secrets s;read_secret(args.get("--key"),s.key,"A chave",output_check);
+            cifra::Envelope e;e.gpu_stream29=profile29;Secrets s;read_secret(args.get("--key"),s.key,"A chave",output_check);
             SecretBytes plain;plain.value=read_file(args.get("--in"),cifra::MAX_PLAIN,output_check);
             const size_t padded_size=cifra::padding::size_for(plain.value.size(),cifra::MAX_PLAIN);
             cifra::Bytes cover;

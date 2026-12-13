@@ -1,3 +1,4 @@
+#include "argon2_gpu_stream.hpp"
 #include "padding_payload.hpp"
 #include "cifra.hpp"
 #include "aead.hpp"
@@ -270,7 +271,8 @@ Bytes ctr(const Cipher& cipher,const IV& iv,const Bytes& input){
 Bytes Envelope::base() const {
     Bytes out{'R','X','C','I','F','R','1','5'};
     for(uint32_t n:{FORMAT_VERSION,MEMORY_KIB,PASSES,policy.lanes})put32(out,n);
-    put64(out,plain_size | (padded?padding::flag:uint64_t{0}));
+    put64(out,plain_size | (padded?padding::flag:uint64_t{0}) |
+               (gpu_stream29?rxargon::gpu_stream::flag:uint64_t{0}));
     append(out,salt_box);append(out,challenge);
     for(uint32_t n:{day,group,user,sequence})put32(out,n);
     append(out,iv);
@@ -289,7 +291,8 @@ Envelope Envelope::parse(const Bytes& data) {
     Envelope e;
     const uint64_t wire_size=load64(p+24);
     e.padded=(wire_size&padding::flag)!=0;
-    e.plain_size=wire_size&~padding::flag;
+    e.gpu_stream29=(wire_size&rxargon::gpu_stream::flag)!=0;
+    e.plain_size=wire_size&~(padding::flag|rxargon::gpu_stream::flag);
     if((!e.padded&&e.plain_size>MAX_PLAIN)||
        (e.padded&&(e.plain_size<padding::block_size||e.plain_size>MAX_PAYLOAD||e.plain_size%padding::block_size)))
         throw std::runtime_error("Falha de autenticacao");
@@ -354,7 +357,7 @@ Envelope seal(Envelope e,const SecretKey& key,const Bytes& plain,Target& secret_
     e.salt_box=wrap_salt(e.salt,access.pepper());
     prepare_gate(e,access);
     const Bytes aad=e.base();
-    rxargon::BoundContext bound(access.pepper(),aad.data(),aad.size(),e.policy.lanes,e.policy.cache_lanes);
+    rxargon::BoundContext bound(access.pepper(),aad.data(),aad.size(),e.policy.lanes,e.policy.cache_lanes,e.gpu_stream29);
     rxargon::Operation admission;
     const Bytes block=work_block(e);
     KeyGuard root;root.value=initial_state(key,e.salt);
@@ -376,7 +379,7 @@ bool unlock(const Envelope& e,const SecretKey& key,const Target& secret_target,B
     verify_gate(e,access);
     Salt recovered_salt=unwrap_salt(e.salt_box,access.pepper());
     const Bytes aad=e.base();
-    rxargon::BoundContext bound(access.pepper(),aad.data(),aad.size(),e.policy.lanes,e.policy.cache_lanes);
+    rxargon::BoundContext bound(access.pepper(),aad.data(),aad.size(),e.policy.lanes,e.policy.cache_lanes,e.gpu_stream29);
     rxargon::Operation admission;
     const Bytes block=work_block(e);
     KeyGuard root;root.value=initial_state(key,recovered_salt);

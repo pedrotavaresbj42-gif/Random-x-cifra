@@ -994,3 +994,59 @@ depois de validar as duas tags e inverter o CTR. O decodificador verifica
 `size_for(L) = N`, limpa os bytes descartados e entrega P. O limite de
 L é 64 MiB. Para L = 32, N = 1.024 e o RXCIFR15 ocupa 3.632 bytes,
 sem o target separado nem o envelope WAV.
+
+## Extensão experimental #29: leitura serial da matriz Argon2id
+
+A CLI `seal --kdf-profile gpu-stream29` seleciona a extensão; sem a opção,
+cifra e leitor usam as equações anteriores, byte a byte, para arquivos sem
+a marca. O campo LE64 no offset 24 de RXCIFR15 usa seu bit 62 para indicar
+este perfil e mantém o bit 63 como marca independente do padding. O tamanho
+do campo, dos limites e do contêiner não muda. O cabeçalho com os bits
+participa do gate autenticado, do campo Argon2id X e da autenticação AEAD.
+O leitor seleciona pelo cabeçalho autenticado; não tenta o outro perfil.
+Um leitor antigo rejeita arquivos gravados com a marca #29.
+
+Para cada derivação Argon2id direta vinculada ao envelope, sejam `M[j]`
+seus blocos finais na ordem física da matriz linear (ordem das lanes,
+depois dos índices da lane), `B` o número de blocos realmente alocado e
+`p` a contagem de faixas. Cada bloco possui 128 palavras uint64
+serializadas em little-endian, com 1.024 bytes. Seja `U` a serialização
+do XOR do último bloco de cada faixa, como na saída preexistente. Use
+`H = BLAKE2b-512`, `LE32` para inteiros de 32 bits e `D0,D1` como as
+strings ASCII `RXC/S29/SEED` e `RXC/S29/STEP`, respectivamente, cada
+uma preenchida com NUL até 16 bytes.
+
+```text
+S[0] = H(D0 || LE32(B) || LE32(p) || U)
+para i = 0..16383:
+    j[i]   = LE64⁻¹(S[i][0..7]) mod B
+    S[i+1] = H(D1 || LE32(i) || LE32(j[i]) || S[i] || M[j[i]])
+Y = H'_L(U || S[16384])
+```
+
+As 16.384 leituras têm dependência serial e autenticamente alteram o
+resultado, diferente de atraso ou trabalho fictício que outra implementação
+possa simplesmente ignorar. A matriz permanece sob as proteções vigentes;
+o transcript é apagado e a observação de cancelamento acontece antes,
+durante (a cada 256 etapas) e depois da caminhada. Nenhum parâmetro
+controlado pelo arquivo aumenta o custo além desse perfil fixo. A extensão
+não muda o preenchimento/cache interno RandomX, as derivações públicas
+avulsas, os limites Argon2id existentes nem a chave escolhida pelo usuário.
+
+Isto é uma variante não padronizada de finalização e requer criptoanálise
+e medição em hardware apropriado antes do uso de produção. Não prova custo
+mínimo para GPU, não impede pré-carregamento/recomputação e acrescenta
+acessos dependentes de segredo (risco de canal lateral se endereços
+forem observáveis). Não é uma implementação de todos os mecanismos
+exploratórios propostos no e-mail: não usa temporizadores, saturação L2
+dependente do host nem acessos não alinhados como suposta garantia
+criptográfica. O perfil antigo continua sendo padrão.
+
+## Proposta #30: custódia TPM antes da cifra
+
+O auxiliar #30 executa fora das equações de RXCIFR15: autentica
+medições PCR 0–7 em uma sessão de TPM2 e só então recupera a chave
+principal do envelope local RXTPM030. O modelo de PolicyPCR, os
+campos autenticados e a condição de liberação estão em
+[README-TPM-PCR-30.md](README-TPM-PCR-30.md). Isso não altera o
+mapeamento de uma chave, salt e IV para o contêiner RXCIFR15.

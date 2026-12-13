@@ -309,3 +309,19 @@ $(BUILD)/padding-payload-test: tests/cifra/padding_payload.cpp cifra/padding_pay
 padding-test: $(BUILD)/padding-payload-test $(BUILD)/security-v11-tests
 	$(BUILD)/padding-payload-test
 	$(BUILD)/security-v11-tests padding
+
+.PHONY: gpu-stream29-test
+$(BUILD)/gpu-stream29-tests: $(BUILD)/tests/cifra/argon2_gpu_stream.o $(BUILD)/librandomx.a
+	$(CXX) $^ $(LDFLAGS) -o $@
+gpu-stream29-test: $(BUILD)/gpu-stream29-tests $(BUILD)/security-v11-tests
+	$(BUILD)/gpu-stream29-tests
+	$(BUILD)/security-v11-tests padding
+	$(BUILD)/security-v11-tests gate
+-include $(BUILD)/tests/cifra/argon2_gpu_stream.d
+# Separate reviewed profile: do not substitute its format or platform
+# requirements for the default RXCIFR15 binary.
+.PHONY: revisoes revisoes-version
+revisoes:
+	$(MAKE) -C revisoes/rxcifr17 -f Makefile.cifra all
+revisoes-version: revisoes
+	./revisoes/rxcifr17/build-cifra/randomx-cifra --version
