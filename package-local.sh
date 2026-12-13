@@ -9,7 +9,7 @@ release=${2:-"$src/../release/RandomX-Cifra-RXCIFR15-v0.17-linux-x86_64"}
 for f in randomx-cifra librandomx.a librandomx-cifra.a; do
     [ -f "$build/$f" ] || { echo "Artefato ausente: $build/$f; rode make -f Makefile.cifra all." >&2; exit 1; }
 done
-docs='README-GUI.md DEPLOYMENT-DMA.md README-CIFRA.md README-WAV-28.md README-ENERGIA-17.md protocol.md equacoes-cifra-v0.17.md EQUACOES-WAV-28.md TPM-COUNTER.md SECURITY-MEMORY.md VALIDACAO.md CHANGELOG.md'
+docs='README-GUI.md DEPLOYMENT-DMA.md README-CIFRA.md README-WAV-28.md README-ENERGIA-17.md README-CUSTODIA.md protocol.md equacoes-cifra-v0.17.md EQUACOES-WAV-28.md TPM-COUNTER.md SECURITY-MEMORY.md VALIDACAO.md CHANGELOG.md'
 for f in $docs install.sh LICENSE LICENSE-CIFRA sdk-headers.txt; do test -f "$src/$f"; done
 while IFS= read -r h; do test -f "$src/$h"; done < "$src/sdk-headers.txt"
 mkdir -p -- "$(dirname -- "$release")"
