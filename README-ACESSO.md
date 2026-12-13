@@ -31,7 +31,7 @@ Restrinja o IAM e a política da chave ao contexto
 `kms:EncryptionContext:protocol = RandomX-Cifra/RXACCESS1`. É possível
 exigir sessão autorizada via provedor de identidade e limitar políticas
 por tags e validade de sessão. Isso é **controle online por atributos**,
-não é criptografia ABE. Não permita que o próprio usuário conceda a si
+não é, por si só, criptografia ABE. Não permita que o próprio usuário conceda a si
 mesmo tags de autorização nem mantenha grants de decrypt alternativos.
 
 ## Cofre online
@@ -79,6 +79,35 @@ implantação compatível; jamais use essas flags no host para emular o
 isolamento. O Python não promete zeragem de memória da DEK nem proteção
 contra leitura da RAM em execução fora do enclave.
 
+## Camada CP-ABE (opcional, ainda não validada)
+
+Use os binários da [OpenABE](https://github.com/zeutro/openabe/tree/master/cli)
+fornecidos pelo seu administrador em `/usr/local/bin/oabe_enc` e
+`/usr/local/bin/oabe_dec`. Não são distribuídos no pacote. Uma autoridade
+separada inicializa o domínio CP com `oabe_setup -s CP`, guarda a chave
+mestra da autoridade (MSK) e emite chaves de atributos via `oabe_keygen`;
+essas chaves não são a chave principal da cifra.
+
+Acrescente a `wrap` ou `deposit` as opções
+`--abe-public mpk.cpabe --abe-policy 'Manager and Finance'`.
+Em `unwrap` ou `redeem`, passe
+`--abe-public mpk.cpabe --abe-private pessoa.key`. Use parâmetros públicos
+validados por um canal confiável e proteja as chaves de atributos. A
+implementação utiliza o CP-ABE da biblioteca para proteger um fator
+independente de 32 bytes; o fator abre somente o envelope KMS e ainda
+é preciso obter a autorização KMS. O formato ABE externo é
+`A' || AES-256-GCM(fator, nonce', RXACCESS1-completo, A')`, com
+`A' = "RXABEG1" || nonce'[12] || len(fator encapsulado)[uint32 BE] || fator encapsulado`.
+
+A biblioteca roda separada e usa intermediários num diretório privado de
+`/dev/shm`. O ambiente precisa proteger essa RAM (incluindo swap) e o
+processo do OpenABE. Não faça downgrade para KMS simples se falhar a ABE.
+Para expiração e revogação de usuários, mantenha a política online KMS
+sem acesso perpétuo. Um atributo de época é possível para arquivos
+novos ou reencapsulados usando novas políticas e chaves; chaves antigas
+não vencem matematicamente para buffers offline da época antiga, e
+não há aqui um serviço automático de reemissão ou migração.
+
 ## Formato matemático RXACCESS1
 
 O KMS gera DEK uniforme de 32 bytes, independente da chave principal;
@@ -100,8 +129,5 @@ obtido e não obriga o uso do KMS por quem mantém a cópia interna.
 
 - MPC para RXCIFR15 sem montar a chave em nenhuma máquina. O Shamir
   original reconstrói no CLI, e o envelope KMS não muda essa propriedade.
-- CP-ABE criptográfica com autoridade de atributos e política de épocas
-  ou servidor de atualização. As políticas IAM não equivalem a ABE e
-  uma chave ABE estática não expira sozinha para dados offline.
 - Execução integral e atestada do núcleo, incluindo a entrega protegida
   da chave escolhida pelo operador e as garantias da R3.

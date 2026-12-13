@@ -34,27 +34,16 @@ rejeita uma chave resultante errada. O formato RXCIFR15/WAV não muda.
 Isso é **custódia K-de-N**, não é MPC nem revogação retroativa. O usuário
 que escolher preservar uma cópia integral pode continuar a usar `--key`.
 
-## Implantação ainda não implementada
+## Camada adicional de acesso
 
-1. **Execução isolada:** a próxima integração candidata é um processo
-   atestado que recebe a chave já escolhida pelo operador via canal de
-   sessão autenticado e cifrado de ponta a ponta. Processar dentro do
-   enclave, e não mandar a chave ou o texto claro ao host comum. Validar
-   separadamente a ABI R3, TPM, memória e ciclo de vida no ambiente real.
-2. **KMS:** preferir uma camada externa com chave de dados separada da chave
-   principal. O KMS embrulha o segredo dessa camada; a aplicação só
-   recebe a liberação mediante autorização e, quando exigido, atestação.
-   O serviço precisa do IAM, credenciais e política aprovados. Revogação
-   bloqueia pedidos futuros; não apaga segredos ou textos já copiados.
-3. **MPC:** desenhar com protocolo e implementação auditados para o cálculo
-   distribuído escolhido. Dividir a chave e remontá-la em um processo
-   não cumpre a propriedade de descriptografia sem reconstrução.
-4. **ABE:** escolher esquema auditado e uma autoridade de atributos. Política
-   de época e renovação online ajudam com revogação; atributo estático
-   já emitido não passa a expirar sozinho para um destinatário offline.
-5. **Tokenização:** serviço de cofre com armazenamento protegido, identidade,
-   autorização de troca, auditoria e política de expiração. Um token
-   opaco referencia o objeto no cofre em vez de carregar uma cópia
-   cifrada. Não é uma propriedade do arquivo RXCIFR15 sozinho.
+O [README-ACESSO.md](README-ACESSO.md) descreve o envelope AWS KMS,
+a liberação de DEK para Nitro via atestação, a camada CP-ABE opcional e
+o cofre S3 com tokens opacos. Essas rotas não substituem a chave
+principal nem modificam RXCIFR15. Os testes de execução e a configuração
+de serviços reais foram adiados.
 
-A camada de autorização KMS e o cofre online são documentados em [README-ACESSO.md](README-ACESSO.md).
+A política do KMS pode revogar novas liberações, não apagar cópias já
+exportadas. O código de atestação cobre a entrega da DEK, não a execução
+integral do núcleo dentro de um enclave. MPC permanece separado:
+reconstruir na memória protegida, como Shamir faz neste CLI, não é
+descriptografia distribuída sem reconstrução.
