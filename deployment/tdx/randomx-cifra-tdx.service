@@ -1,0 +1,26 @@
+[Unit]
+Description=RandomX-Cifra in the measured TDX guest
+Wants=network-online.target
+After=network-online.target systemd-logind.service
+
+[Service]
+Type=simple
+User=rxcifra-tdx
+Group=rxcifra-tdx
+EnvironmentFile=/etc/rxcifra-tdx/serve.env
+ExecStart=/usr/local/bin/randomx-cifra-tdx serve $RXC_TDX_ARGS
+RuntimeDirectory=rxcifra-tdx
+RuntimeDirectoryMode=0700
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/rxcifra-tdx /sys/kernel/config/tsm/report
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+LimitMEMLOCK=infinity
+LimitCORE=0
+TimeoutStopSec=infinity
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
