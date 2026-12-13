@@ -12,7 +12,7 @@ case "$(uname -s):$(uname -m)" in Linux:x86_64) ;; *) echo 'Requer Linux x86-64.
 (cd "$pkg" && sha256sum --quiet -c SHA256SUMS)
 "$pkg/bin/randomx-cifra" --version >/dev/null ||
     { echo 'Binário incompatível; confira OpenSSL, glibc e a opção de recompilar.' >&2; exit 1; }
-docs='README-GUI.md DEPLOYMENT-DMA.md README-CIFRA.md README-WAV-28.md README-ENERGIA-17.md README-CUSTODIA.md README-ACESSO.md protocol.md equacoes-cifra-v0.17.md EQUACOES-WAV-28.md TPM-COUNTER.md SECURITY-MEMORY.md VALIDACAO.md CHANGELOG.md'
+docs='README-GUI.md DEPLOYMENT-DMA.md README-CIFRA.md README-WAV-28.md README-ENERGIA-17.md README-CUSTODIA.md README-ACESSO.md README-TDX.md protocol.md equacoes-cifra-v0.17.md EQUACOES-WAV-28.md TPM-COUNTER.md SECURITY-MEMORY.md VALIDACAO.md CHANGELOG.md'
 phase=check
 file() {
     mode=$1; from=$2; to=$3
@@ -37,6 +37,9 @@ plan() {
     file 0755 "$pkg/bin/randomx-cifra" "$prefix/bin/randomx-cifra"
     file 0755 "$pkg/bin/randomx-cifra-gui" "$prefix/bin/randomx-cifra-gui"
     file 0755 "$pkg/bin/randomx-cifra-access" "$prefix/bin/randomx-cifra-access"
+    file 0755 "$pkg/bin/randomx-cifra-tdx" "$prefix/bin/randomx-cifra-tdx"
+    file 0644 "$pkg/deployment/tdx/randomx-cifra-tdx.service" "$prefix/share/randomx-cifra/tdx/randomx-cifra-tdx.service"
+    file 0644 "$pkg/deployment/tdx/serve.env.example" "$prefix/share/randomx-cifra/tdx/serve.env.example"
     file 0644 "$pkg/requirements-access.txt" "$prefix/share/doc/randomx-cifra/requirements-access.txt"
     file 0644 "$pkg/VARIANTE-GUI.txt" "$prefix/VARIANTE-GUI.txt"
     for f in librandomx.a librandomx-cifra.a; do file 0644 "$pkg/lib/$f" "$prefix/lib/$f"; done

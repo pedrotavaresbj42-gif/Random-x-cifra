@@ -131,3 +131,6 @@ obtido e não obriga o uso do KMS por quem mantém a cópia interna.
   original reconstrói no CLI, e o envelope KMS não muda essa propriedade.
 - Execução integral e atestada do núcleo, incluindo a entrega protegida
   da chave escolhida pelo operador e as garantias da R3.
+
+Para executar também o núcleo `seal`/`unlock` dentro de uma VM
+confidencial atestada, consulte [README-TDX.md](README-TDX.md).
