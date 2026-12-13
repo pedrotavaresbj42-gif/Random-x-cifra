@@ -594,3 +594,8 @@ channel-formats-test: $(BUILD)/tests/cifra/argon2_gpu_stream.o $(BUILD)/security
 channel-shares-test: $(BUILD)/tests/cifra/key_shares.o
 	$(CXX) $< $(LDFLAGS) -o $(BUILD)/channel-shares-test
 	$(BUILD)/channel-shares-test
+
+.PHONY: snp-r3-policy-test
+snp-r3-policy-test: $(BUILD)/tests/cifra/snp_r3_policy.o
+	$(CXX) $< $(LDFLAGS) -o $(BUILD)/snp-r3-policy-test
+	$(BUILD)/snp-r3-policy-test

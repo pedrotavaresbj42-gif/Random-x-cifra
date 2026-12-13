@@ -92,3 +92,7 @@ sem confundir seu modo AWS Nitro existente com este canal SNP.
 O canal recebe a chave completa escolhida pelo operador, não cotas.
 Interface gráfica e composição KMS/ABE/S3 dentro do protocolo do
 canal não fazem parte desta porta. Não houve troca da main nesta etapa.
+
+O ramo AMD R3 agora contém [guardas do convidado](kernel/linux-6.12/AMD-SNP-R3.md)
+e exige as precondições de lançamento R3 na atestação. Isso continua
+recusando emprestar páginas em SNP sem backend físico qualificado.

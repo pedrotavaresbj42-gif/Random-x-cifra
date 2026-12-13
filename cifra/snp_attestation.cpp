@@ -1,3 +1,4 @@
+#include "snp_r3_policy.hpp"
 #include "snp_attestation.hpp"
 #include "crypto_runtime.hpp"
 #include "instance_entropy.hpp"
@@ -235,7 +236,8 @@ bool verify_channel_report(const Bytes& report,const Digest& binary,const Challe
     const auto authority=load(dir.fd,"snp-authority.pub",32);
     const auto policy=load(dir.fd,"snp-policy.bin",PolicyBytes);
     const auto cert=load(dir.fd,"snp-vcek.der",8192);
-    return verify(policy,authority,cert,report,binary,challenge,roughtime::current());
+    return verify(policy,authority,cert,report,binary,challenge,roughtime::current()) &&
+           r3_launch_policy(report.data(),report.size());
 }
 bool guest_policy_installed(){
     const int raw=open("/etc/randomx-cifra",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
@@ -283,6 +285,7 @@ void require_guest(){
     std::array<uint8_t,RX_SALT_VM_ID_BYTES> after{};
     const auto signed_now=roughtime::current();
     if(!verify(policy,authority,cert,report,binary,challenge,signed_now)||
+       !r3_launch_policy(report.data(),report.size())||
        rx_salt_generation_id(after.data())!=1||gen!=after)
         throw std::runtime_error("Atestacao SEV-SNP recusada");
 }

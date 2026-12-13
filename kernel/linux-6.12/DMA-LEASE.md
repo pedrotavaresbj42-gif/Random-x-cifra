@@ -46,3 +46,6 @@ revalida os atributos de VMA e a recusa de GUP, independentemente do ioctl.
 
 A compilação de objetos, as sondas de propriedade de VMA e os testes com
 substituições de ioctl não demonstram isolamento físico.
+
+Candidato AMD: veja [AMD-SNP-R3.md](AMD-SNP-R3.md). A guarda de
+compartilhamento não fornece, sozinha, um provedor físico.

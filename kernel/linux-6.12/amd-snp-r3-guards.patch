@@ -1,0 +1,295 @@
+diff --git a/arch/x86/coco/sev/core.c b/arch/x86/coco/sev/core.c
+index de1df0c..21fd3cb 100644
+--- a/arch/x86/coco/sev/core.c
++++ b/arch/x86/coco/sev/core.c
+@@ -15,6 +15,8 @@
+ #include <linux/printk.h>
+ #include <linux/mm_types.h>
+ #include <linux/set_memory.h>
++#include <linux/rx-snp-r3.h>
++#include <linux/iommu-rx-pool.h>
+ #include <linux/memblock.h>
+ #include <linux/kernel.h>
+ #include <linux/mm.h>
+@@ -889,6 +891,12 @@ void __init early_snp_set_memory_shared(unsigned long vaddr, unsigned long paddr
+ 	if (!(RIP_REL_REF(sev_status) & MSR_AMD64_SEV_SNP_ENABLED))
+ 		return;
+ 
++	/* Before the named reserve exists there can be no lease. A platform
++	 * proof must still establish the initial RMP state before pin. */
++	if (IS_ENABLED(CONFIG_IOMMU_RX_DMA_AMD_SNP) &&
++	    rx_pool_denies_pages(paddr, PAGE_SIZE, npages))
++		sev_es_terminate(SEV_TERM_SET_LINUX, GHCB_TERM_PSC);
++
+ 	 /* Ask hypervisor to mark the memory pages shared in the RMP table. */
+ 	early_set_pages_state(vaddr, paddr, npages, SNP_PAGE_STATE_SHARED);
+ }
+@@ -986,6 +994,10 @@ void snp_set_memory_shared(unsigned long vaddr, unsigned long npages)
+ 	if (!cc_platform_has(CC_ATTR_GUEST_SEV_SNP))
+ 		return;
+ 
++	/* This legacy void interface cannot report an unsuccessful transition.
++	 * Refuse before PVALIDATE instead of letting a caller assume sharing. */
++	if (rx_snp_r3_forbid_shared(vaddr, npages))
++		sev_es_terminate(SEV_TERM_SET_LINUX, GHCB_TERM_PSC);
+ 	set_pages_state(vaddr, npages, SNP_PAGE_STATE_SHARED);
+ }
+ 
+diff --git a/arch/x86/mm/mem_encrypt_amd.c b/arch/x86/mm/mem_encrypt_amd.c
+index 86a476a..dbc6b48 100644
+--- a/arch/x86/mm/mem_encrypt_amd.c
++++ b/arch/x86/mm/mem_encrypt_amd.c
+@@ -20,6 +20,7 @@
+ #include <linux/bitops.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/cc_platform.h>
++#include <linux/rx-snp-r3.h>
+ 
+ #include <asm/tlbflush.h>
+ #include <asm/fixmap.h>
+@@ -289,8 +290,11 @@ static int amd_enc_status_change_prepare(unsigned long vaddr, int npages, bool e
+ 	 * To maintain the security guarantees of SEV-SNP guests, make sure
+ 	 * to invalidate the memory before encryption attribute is cleared.
+ 	 */
+-	if (cc_platform_has(CC_ATTR_GUEST_SEV_SNP) && !enc)
++	if (cc_platform_has(CC_ATTR_GUEST_SEV_SNP) && !enc) {
++		if (npages < 0 || rx_snp_r3_forbid_shared(vaddr, npages))
++			return -EPERM;
+ 		snp_set_memory_shared(vaddr, npages);
++	}
+ 
+ 	return 0;
+ }
+diff --git a/drivers/iommu/Kconfig b/drivers/iommu/Kconfig
+index 1c63617..9124c01 100644
+--- a/drivers/iommu/Kconfig
++++ b/drivers/iommu/Kconfig
+@@ -42,6 +42,16 @@ config IOMMU_RX_DMA_LEASE
+ 	  The generic implementation refuses all leases. A platform backend
+ 	  establishing continuous exclusion is required to make it usable.
+ 
++config IOMMU_RX_DMA_AMD_SNP
++	bool "RandomX-Cifra AMD SNP guest DMA lease guards (experimental)"
++	depends on IOMMU_RX_DMA_LEASE && AMD_MEM_ENCRYPT
++	depends on !INTEL_IOMMU_RX_DMA_PMR
++	help
++	  Keep the early reserve out of ordinary guest shared-page transitions.
++	  This does not certify every machine DMA route. Unless a qualified
++	  built-in hardware provider supplies both proof and lifetime hooks,
++	  the backend refuses every lease. No userspace override is provided.
++
+ config IOMMU_RX_POOL_KUNIT_TEST
+ 	bool "Test RandomX-Cifra reserved-memory mapping veto"
+ 	depends on KUNIT && HAS_DMA
+diff --git a/drivers/iommu/Makefile b/drivers/iommu/Makefile
+index c0d2c48..6e2aba9 100644
+--- a/drivers/iommu/Makefile
++++ b/drivers/iommu/Makefile
+@@ -33,3 +33,4 @@ obj-$(CONFIG_SPRD_IOMMU) += sprd-iommu.o
+ obj-$(CONFIG_APPLE_DART) += apple-dart.o
+ 
+ obj-$(CONFIG_IOMMU_RX_DMA_LEASE) += rx-dma-lease.o
++obj-$(CONFIG_IOMMU_RX_DMA_AMD_SNP) += rx-snp-r3.o
+diff --git a/drivers/iommu/rx-dma-lease.c b/drivers/iommu/rx-dma-lease.c
+index 0076d95..44ea6d3 100644
+--- a/drivers/iommu/rx-dma-lease.c
++++ b/drivers/iommu/rx-dma-lease.c
+@@ -9,6 +9,7 @@
+ #include <linux/mm.h>
+ #include <linux/mutex.h>
+ #include <linux/overflow.h>
++#include <linux/pgtable.h>
+ #include <linux/random.h>
+ #include <linux/rx-dma-platform.h>
+ #include <linux/sched/mm.h>
+@@ -232,6 +233,8 @@ static int rx_dma_mmap(struct file *file, struct vm_area_struct *vma)
+ 	vm_flags_clear(vma, VM_MAYEXEC);
+ 	vm_flags_set(vma, VM_DONTCOPY | VM_DONTDUMP | VM_DONTEXPAND |
+ 			  VM_NOHUGEPAGE | VM_IO);
++	if (IS_ENABLED(CONFIG_IOMMU_RX_DMA_AMD_SNP))
++		vma->vm_page_prot = pgprot_encrypted(vma->vm_page_prot);
+ 	ret = remap_pfn_range(vma, vma->vm_start,
+ 			      PHYS_PFN(rx_dma_address(lease->first)),
+ 			      rx_dma_size(lease), vma->vm_page_prot);
+diff --git a/drivers/iommu/rx-snp-r3-range.h b/drivers/iommu/rx-snp-r3-range.h
+new file mode 100644
+index 0000000..fc9d356
+--- /dev/null
++++ b/drivers/iommu/rx-snp-r3-range.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _RX_SNP_R3_RANGE_H
++#define _RX_SNP_R3_RANGE_H
++/* Use subtraction to avoid an addition wrapping at the end of RAM. */
++static inline bool rx_snp_r3_contains(u64 base, u64 length, u64 start,
++				      u64 bytes)
++{
++	u64 offset;
++
++	if (!bytes || !length || start < base || base > ~(u64)0 - (length - 1))
++		return false;
++	offset = start - base;
++	return offset < length && bytes <= length - offset;
++}
++#endif
+diff --git a/drivers/iommu/rx-snp-r3.c b/drivers/iommu/rx-snp-r3.c
+new file mode 100644
+index 0000000..ed42b7b
+--- /dev/null
++++ b/drivers/iommu/rx-snp-r3.c
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: GPL-2.0
++#include <linux/cc_platform.h>
++#include <linux/errno.h>
++#include <linux/iommu-rx-pool.h>
++#include <linux/memblock.h>
++#include <linux/mutex.h>
++#include <linux/mm.h>
++#include <linux/overflow.h>
++#include <linux/rx-dma-platform.h>
++#include <linux/rx-snp-r3.h>
++#include <linux/vmalloc.h>
++#include <asm/io.h>
++#include "rx-snp-r3-range.h"
++
++static DEFINE_MUTEX(rx_snp_r3_lock);
++static unsigned int rx_snp_leases;
++
++/*
++ * SNP guest attestation and a local mapping veto cannot certify physical
++ * PCIe/CXL topology, IOMMU enforcement or absence of surviving translations.
++ * Do not substitute firmware feature flags, a launch report by itself, a
++ * guest CPUID bit or a cmdline option for this backend.
++ */
++int __weak rx_snp_r3_hw_protect(phys_addr_t start, size_t bytes)
++{
++	return -EOPNOTSUPP;
++}
++
++int __weak rx_snp_r3_hw_release(phys_addr_t start, size_t bytes)
++{
++	return -EOPNOTSUPP;
++}
++
++static bool rx_snp_r3_geometry(phys_addr_t start, size_t bytes)
++{
++	phys_addr_t base, length;
++
++	if (PAGE_SIZE != 4096 || !IS_ALIGNED(start, PAGE_SIZE) ||
++	    !IS_ALIGNED(bytes, PAGE_SIZE) ||
++	    !reserve_mem_find_by_name("rxcifra", &base, &length))
++		return false;
++
++	return rx_snp_r3_contains(base, length, start, bytes);
++}
++
++bool rx_snp_r3_forbid_shared(unsigned long addr, unsigned long pages)
++{
++	unsigned long bytes, end;
++
++	if (!cc_platform_has(CC_ATTR_GUEST_SEV_SNP) || !rx_pool_active() ||
++	    !pages)
++		return false;
++	if (!PAGE_ALIGNED(addr) ||
++	    check_mul_overflow(pages, PAGE_SIZE, &bytes) ||
++	    check_add_overflow(addr, bytes, &end))
++		return true;
++	for (; addr < end; addr += PAGE_SIZE) {
++		phys_addr_t paddr;
++
++		if (is_vmalloc_addr((void *)addr)) {
++			struct page *page = vmalloc_to_page((void *)addr);
++
++			if (!page)
++				return true;
++			paddr = page_to_phys(page);
++		} else {
++			if (!virt_addr_valid((void *)addr))
++				return true;
++			paddr = virt_to_phys((void *)addr);
++		}
++		if (rx_pool_denies_map(paddr, PAGE_SIZE))
++			return true;
++	}
++	return false;
++}
++
++int rx_dma_platform_pin(phys_addr_t start, size_t bytes)
++{
++	int ret;
++
++	if (!cc_platform_has(CC_ATTR_GUEST_SEV_SNP))
++		return -EOPNOTSUPP;
++	if (!rx_snp_r3_geometry(start, bytes))
++		return -EINVAL;
++
++	mutex_lock(&rx_snp_r3_lock);
++	if (rx_snp_leases == UINT_MAX) {
++		ret = -EOVERFLOW;
++	} else {
++		ret = rx_snp_r3_hw_protect(start, bytes);
++		if (!ret)
++			++rx_snp_leases;
++	}
++	mutex_unlock(&rx_snp_r3_lock);
++
++	return ret;
++}
++
++int rx_dma_platform_unpin(phys_addr_t start, size_t bytes)
++{
++	int ret;
++
++	if (!cc_platform_has(CC_ATTR_GUEST_SEV_SNP) ||
++	    !rx_snp_r3_geometry(start, bytes))
++		return -EINVAL;
++
++	mutex_lock(&rx_snp_r3_lock);
++	if (!rx_snp_leases) {
++		ret = -EINVAL;
++	} else {
++		ret = rx_snp_r3_hw_release(start, bytes);
++		if (!ret)
++			--rx_snp_leases;
++	}
++	mutex_unlock(&rx_snp_r3_lock);
++
++	/* On any error the common driver leaves the range in quarantine. */
++	return ret;
++}
+diff --git a/include/linux/rx-snp-r3.h b/include/linux/rx-snp-r3.h
+new file mode 100644
+index 0000000..ecd13d3
+--- /dev/null
++++ b/include/linux/rx-snp-r3.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _LINUX_RX_SNP_R3_H
++#define _LINUX_RX_SNP_R3_H
++#include <linux/types.h>
++
++#ifdef CONFIG_IOMMU_RX_DMA_AMD_SNP
++bool rx_snp_r3_forbid_shared(unsigned long addr, unsigned long pages);
++
++/*
++ * Hardware provider boundary, called with the backend mutex held. Inputs are
++ * guest physical byte ranges: proof must cover their real machine backing,
++ * not just virtual-IOMMU tables. Only a built-in implementation may
++ * override these hooks, and they have no userspace ABI.
++ *
++ * protect() must pin the backing and every route's exclusion, including
++ * stale translations, for the full lifetime. It must fail atomically.
++ * release() is called only after the common lease driver has erased the
++ * range with the protection in force. On failure keep the range protected
++ * and quarantined. The generic implementations always reject.
++ */
++int rx_snp_r3_hw_protect(phys_addr_t start, size_t bytes);
++int rx_snp_r3_hw_release(phys_addr_t start, size_t bytes);
++#else
++static inline bool rx_snp_r3_forbid_shared(unsigned long addr,
++					  unsigned long pages)
++{
++	return false;
++}
++#endif
++#endif
