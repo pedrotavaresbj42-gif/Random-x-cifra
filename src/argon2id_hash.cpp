@@ -1,4 +1,5 @@
 #include "argon2id_hash.hpp"
+#include "argon2_gpu_stream.hpp"
 #include "cpu_hardening.hpp"
 #include "argon2_core.h"
 #include "blake2/blake2.h"
@@ -18,13 +19,18 @@ extern "C" void rx_argon2id_fill_segment(const argon2_instance_t*,argon2_positio
 extern "C" void rx_argon2id_after_slice(const argon2_instance_t*,unsigned,unsigned);
 extern "C" void rxa2_fill_first_blocks(uint8_t*,const argon2_instance_t*);
 namespace rxargon {
-namespace { thread_local const BoundContext* bound=nullptr; }
+namespace {
+thread_local const BoundContext* bound=nullptr;
+thread_local bool bound_gpu_stream29=false;
+}
 BoundContext::BoundContext(const rxsecure::Split& p,const uint8_t* h,size_t n,uint32_t main_p,uint32_t cache_p)
+    :BoundContext(p,h,n,main_p,cache_p,false){}
+BoundContext::BoundContext(const rxsecure::Split& p,const uint8_t* h,size_t n,uint32_t main_p,uint32_t cache_p,bool stream29)
     :pepper(p),header(h),header_size(n),lanes(main_p),cache_lanes(cache_p){
     if(bound||p.size()!=32||!h||!n||n>UINT32_MAX||lanes<1||lanes>64||cache_lanes!=lanes)throw std::invalid_argument("Contexto de seguranca invalido");
-    bound=this;
+    bound=this;bound_gpu_stream29=stream29;
 }
-BoundContext::~BoundContext(){bound=nullptr;}
+BoundContext::~BoundContext(){bound=nullptr;bound_gpu_stream29=false;}
 const BoundContext* binding(){return bound;}
 uint32_t effective_lanes(){return bound?bound->lanes:LANES;}
 void initial_digest(uint8_t* out,const argon2_context& ctx,argon2_type type,const rxsecure::Split* split_secret){
@@ -205,7 +211,27 @@ void derive(const uint8_t* key, size_t key_size, const uint8_t* salt,
     for(size_t i=0;i<128;++i) store64(bytes+8*i,last.v[i]);
     Operation::check_current_dma();
     try {
-        blake2b_long(out,out_size,bytes,sizeof(bytes));
+        if(bound_gpu_stream29){
+            gpu_stream::Workspace walk{};
+            rxsecure::Guard walk_guard(&walk,sizeof(walk));
+            gpu_stream::walk(bytes,inst.memory_blocks,lanes,walk,
+                [&](uint32_t j,uint8_t* dst){
+                    for(size_t i=0;i<128;++i)gpu_stream::le64(dst+8*i,inst.memory[j].v[i]);
+                },
+                [](uint8_t* digest,const uint8_t* in,size_t n){
+                    if(blake2b(digest,gpu_stream::state_bytes,in,n,nullptr,0))
+                        throw std::runtime_error("Falha no transcript Argon2id #29");
+                },
+                [](){Operation::check_current_dma();});
+            // Preserve the canonical tail as input, adding only the final chain state.
+            auto* input=walk.input.data();
+            std::copy_n(bytes,sizeof(bytes),input);
+            std::copy(walk.state.begin(),walk.state.end(),input+sizeof(bytes));
+            if(blake2b_long(out,out_size,input,sizeof(bytes)+walk.state.size()))
+                throw std::runtime_error("Falha na expansao Argon2id #29");
+        }else{
+            blake2b_long(out,out_size,bytes,sizeof(bytes));
+        }
         Operation::check_current_dma();
     } catch(...) {
         rx_secure_wipe(out,out_size);

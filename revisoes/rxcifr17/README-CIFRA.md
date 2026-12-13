@@ -1,0 +1,83 @@
+# RandomX-Cifra — revisão isolada #34 / #38, 22/10/2026
+
+Leia primeiro REVIEW-34-38.md e reports/review-34-38/resultado.md.
+Este pacote contém alterações compiladas sobre o pacote recuperado 15.1.0.
+Não substitui nem confirma a candidata cumulativa 15.2.0 relatada anteriormente;
+a reconciliação com seus bytes e checkpoint permanece pendente.
+
+O texto abaixo documenta o pacote-base e seus resultados históricos, não os
+testes desta revisão. As equações adicionais estão em equacoes-cifra-review-34-38.md.
+
+## Implantação da proposta #38
+
+Veja [Implantação e aceitação da proteção DMA](DEPLOYMENT-DMA.md).
+As checagens de plataforma e de eventos não atestam exclusão física
+da memória Argon2id. A versão atual não atende integralmente à proposta #38.
+
+## Documentação original do pacote-base 15.1.0, proposta #04
+
+Leia VALIDACAO.md, TPM-COUNTER.md e equacoes-cifra-v0.17.md.
+Backend Linux TPM2 NV integrado a geracao do salt. Novos salts/cifragens exigem
+indice previamente provisionado e RXC_TPM_NV_INDEX/RXC_TPM_NV_NAME configurados.
+O pacote nao provisiona ou reseta hardware automaticamente. Perfis com auth
+nao vazia nao sao suportados nesta candidata. O ambiente de destino precisa
+fornecer o TPM compativel e manter o controle administrativo da hierarquia.
+
+256 verificacoes direcionadas passaram, com fixtures TPM identificadas.
+Validacao fisica TPM, roundtrip integral e entre hosts permanecem pendentes.
+Formato RXCIFR16 para novos arquivos (leitura RXCIFR15 preservada), memoria 1 GiB principal/256 MiB cache, quatro passes e demais
+protecoes preservados. Pacotes anteriores preservados; sem migracao automatica.
+
+Compile em source: make -f Makefile.cifra. Testes TPM de protocolo:
+make -f Makefile.cifra hardware-counter-test. Fontes completas, executavel,
+bibliotecas, equacoes, instalador e relatorios incluidos.
+
+## Proposta #39 (primeira etapa)
+
+Veja [entropia e geração da VM](README-ENTROPIA-39.md) para o escopo,
+a validação e as restrições do candidato.
+
+## Proposta #40 (primeira etapa)
+Veja [saídas sensíveis em ramfs](README-ARMAZENAMENTO-40.md).
+
+- [Proposta #41: filtro seccomp dos workers Argon2id](README-ISOLAMENTO-41.md)
+
+- Proposta #07: checagem redundante no Argon2id, sem mudança de formato. Ver a adenda nas [equações v0.17](equacoes-cifra-v0.17.md) e o alvo `argon2id-integrity-test`.
+
+- [Proposta #08: diversificação temporal e perfil de energia](README-CANAIS-LATERAIS-08.md).
+
+- [Proposta #09: isolamento de núcleos e política de especulação](README-ISOLAMENTO-CPU-09.md).
+
+- [Proposta #10: ratchet de sessão em memória](README-RATCHET-10.md).
+
+- [Proposta #11: volume opaco](README-VOLUME-OPACO-11.md).
+
+- [Proposta #12: evolução de verificadores](README-CUSTO-12.md).
+
+- [Proposta #13: salt e testemunho de snapshot](README-SNAPSHOT-13.md).
+
+Veja [RXCIFR16 e transporte ML-KEM](README-PQ-14.md).
+
+Veja [integridade do executável Linux](README-INTEGRIDADE-15.md).
+
+Veja [mitigações de especulação no Argon2id](README-ESPECULACAO-16.md).
+Veja [proteção contra suspensão no CLI](README-ENERGIA-17.md).
+
+Veja [perfil de grafo RXCIFR17](README-GRAFO-18.md).
+Veja [qualificação TME/SME e tráfego de cobertura](README-BARRAMENTO-19.md).
+
+Veja [saúde do salt](README-ENTROPIA-20.md).
+Veja [proteção contra deduplicação KSM](README-KSM-21.md).
+
+Veja [integridade da matriz em DRAM](README-DRAM-22.md).
+Veja [limpeza de registradores SIMD](README-SIMD-23.md).
+
+Veja [arena protegida e metadados imutáveis](README-ARENA-24.md).
+Veja [triagem da plataforma antes das credenciais](README-PLATAFORMA-25.md).
+
+Veja [Shadow Stack e pilha de sinais](README-CET-26.md).
+Veja [política sem swap e cifragem nas pausas](README-SWAP-27.md).
+Veja [pacotes de tamanho aproximado](README-PADDING-28.md).
+
+Para migrar o diário TPM e configurar tempo assinado para HTTPS, veja
+[Proposta #31: barreira temporal](README-TEMPO-31.md).

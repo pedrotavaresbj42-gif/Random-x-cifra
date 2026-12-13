@@ -14,6 +14,8 @@ public:
     size_t header_size;
     const uint32_t lanes,cache_lanes;
     BoundContext(const rxsecure::Split& p,const uint8_t* h,size_t n,uint32_t main_p=LANES,uint32_t cache_p=LANES);
+    BoundContext(const rxsecure::Split& p,const uint8_t* h,size_t n,
+                 uint32_t main_p,uint32_t cache_p,bool gpu_stream29);
     ~BoundContext();
     BoundContext(const BoundContext&)=delete;
     BoundContext& operator=(const BoundContext&)=delete;

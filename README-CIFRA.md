@@ -67,3 +67,8 @@ completo e pode precisar de mais capacidade.
 Isso não altera o bloco, a função Feistel nem a derivação. O provedor
 pode conhecer os bytes de padding e os metadados de rede do pedido;
 a segurança não depende de esses bytes ficarem secretos.
+
+## Perfis integrados
+
+Veja [README-INTEGRACAO.md](README-INTEGRACAO.md) para a separação entre
+o RXCIFR15 padrão e as propostas disponíveis no perfil de revisão.

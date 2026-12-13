@@ -92,6 +92,7 @@ Bytes ctr(const Cipher& cipher, const IV& iv, const Bytes& input);
 struct Envelope {
     uint64_t plain_size = 0; // Stored payload length; padded length when padded=true.
     bool padded = false;
+    bool gpu_stream29 = false; // authenticated opt-in RXCIFR15 extension
     Salt salt{};
     // Only the wrapped salt is serialized. salt is transient input to seal.
     rxsecure::Array<uint8_t,1288> salt_box{};

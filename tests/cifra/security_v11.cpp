@@ -123,6 +123,10 @@ void gate(){
         rejects([&](){cifra::unlock(bad,key,target,output,access,true);},"modified header rejected before Argon2/RandomX");
         check(output==cifra::Bytes({7,8,9}),"plaintext output untouched on preflight failure");
     }
+    auto flipped_profile=bytes;flipped_profile[31]^=0x40;
+    auto changed_profile=cifra::Envelope::parse(flipped_profile);
+    check(changed_profile.gpu_stream29,"recognized profile bit in wire format");
+    rejects([&](){cifra::verify_gate(changed_profile,access);},"profile toggle fails authenticated preflight");
     auto bad_mac=e;bad_mac.gate[31]^=1;
     rejects([&](){cifra::verify_gate(bad_mac,access);},"valid PoW with wrong header MAC rejected");
     auto next=cifra::sign_policy(2,authority.secret,4);cifra::advance_policy(next);
@@ -144,6 +148,14 @@ void padding_wire(){
     auto parsed=cifra::Envelope::parse(wire);
     check(parsed.padded&&parsed.plain_size==1024&&parsed.serialize()==wire,"canonical padded RXCIFR15 length roundtrip");
     check(wire.size()==3632,"padded RXCIFR15 length includes only header, payload and tags");
+    fresh.gpu_stream29=true;
+    auto stream_wire=fresh.serialize();
+    auto stream=cifra::Envelope::parse(stream_wire);
+    check(stream.gpu_stream29&&stream.padded&&stream.plain_size==1024&&stream.serialize()==stream_wire,
+          "#29 and padding bits coexist without changing length or offsets");
+    check(stream_wire[31]==0xc0&&wire[31]==0x80,"legacy padding marker unchanged");
+    auto unknown=stream_wire;unknown[31]|=0x20;
+    rejects([&](){cifra::Envelope::parse(unknown);},"unknown high length bit is rejected");
     auto short_one=fresh;short_one.plain_size=33;short_one.ciphertext.resize(33);
     rejects([&](){cifra::Envelope::parse(short_one.serialize());},"nonaligned padded length refused");
 }
