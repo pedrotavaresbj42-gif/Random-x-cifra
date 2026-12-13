@@ -18,6 +18,10 @@ HEADER = struct.Struct(">9s32s12sH")
 MAX_INNER = 128 * 1024 ** 2
 MAX_WRAPPED_KEY = 6144
 MAX_BLOB = HEADER.size + MAX_WRAPPED_KEY + MAX_INNER + 16
+ABE_MAGIC = b"RXABEG1"
+ABE_HEADER = struct.Struct(">7s12sI")
+MAX_ABE_KEY = 256 * 1024
+MAX_OBJECT = ABE_HEADER.size + MAX_ABE_KEY + MAX_BLOB + 16
 KMS_ARN = re.compile(r"arn:aws(?:-[a-z]+)*:kms:([a-z0-9-]+):[0-9]{12}:key/[a-zA-Z0-9-]+")
 TOKEN = re.compile(r"rxt1_[0-9a-f]{64}")
 S3_ORIGIN = re.compile(r"([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])")
@@ -200,6 +204,71 @@ class Kms:
         return data
 
 
+class Abe:
+    """Portão independente: só envolve o envelope KMS; nunca o substitui."""
+    def __init__(self, args):
+        self.policy = getattr(args, "abe_policy", None)
+        self.public = args.abe_public
+        self.private = getattr(args, "abe_private", None)
+        if bool(self.public) != bool(self.policy or self.private):
+            raise Refused("Informe --abe-public junto com a política ou a chave ABE do usuário.")
+        if self.policy and (len(self.policy.encode("utf-8")) > 2048 or
+                            any(ord(char) < 32 for char in self.policy)):
+            raise Refused("Política ABE extensa demais ou com caracteres de controle.")
+
+    def run(self, encrypted, key_data):
+        # Usa a interface CP documentada. Os intermediários ficam em tmpfs,
+        # num diretório 0700, e a saída é criada com umask 077.
+        with tempfile.TemporaryDirectory(prefix="rxabe-", dir="/dev/shm") as name:
+            root = Path(name)
+            (root / "mpk.cpabe").write_bytes(bounded_file(self.public, MAX_ABE_KEY))
+            if encrypted:
+                (root / "factor.cpabe").write_bytes(key_data)
+                command = ["/usr/local/bin/oabe_dec", "-s", "CP", "-k", "reader.key",
+                           "-i", "factor.cpabe", "-o", "factor"]
+                (root / "reader.key").write_bytes(bounded_file(self.private, MAX_ABE_KEY))
+                output, max_size = "factor", 32
+            else:
+                (root / "factor").write_bytes(key_data)
+                command = ["/usr/local/bin/oabe_enc", "-s", "CP", "-e", self.policy,
+                           "-i", "factor", "-o", "factor.cpabe"]
+                output, max_size = "factor.cpabe", MAX_ABE_KEY
+            subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=30, check=True, umask=0o077)
+            return bounded_file(root / output, max_size)
+
+    def wrap(self, inner):
+        if self.policy is None:
+            return inner
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        key, nonce = secrets.token_bytes(32), secrets.token_bytes(12)
+        protected = self.run(False, key)
+        if not protected:
+            raise Refused("OpenABE não produziu o fator encapsulado.")
+        aad = ABE_HEADER.pack(ABE_MAGIC, nonce, len(protected)) + protected
+        return aad + AESGCM(key).encrypt(nonce, inner, aad)
+
+    def unwrap(self, blob):
+        if not blob.startswith(ABE_MAGIC):
+            if self.private is not None:
+                raise Refused("Esperado um envelope CP-ABE.")
+            return blob
+        if self.private is None:
+            raise Refused("Este envelope exige a chave de atributos CP-ABE.")
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        if not ABE_HEADER.size + 17 <= len(blob) <= MAX_OBJECT:
+            raise Refused("Envelope CP-ABE inválido.")
+        _, nonce, wrapped_len = ABE_HEADER.unpack_from(blob)
+        end = ABE_HEADER.size + wrapped_len
+        if not 1 <= wrapped_len <= MAX_ABE_KEY or not 17 <= len(blob) - end <= MAX_BLOB + 16:
+            raise Refused("Envelope CP-ABE inválido.")
+        key = self.run(True, blob[ABE_HEADER.size:end])
+        if len(key) != 32:
+            raise Refused("Chave de atributos não liberou um fator válido.")
+        return AESGCM(key).decrypt(nonce, blob[end:], blob[:end])
+
+
 class Vault:
     def __init__(self, args):
         if not S3_ORIGIN.fullmatch(args.bucket) or not re.fullmatch(r"[0-9]{12}", args.account):
@@ -218,9 +287,9 @@ class Vault:
         response = self.client.get_object(Key="rxaccess/v1/" + token, **self.location)
         with response["Body"] as body:
             size = response["ContentLength"]
-            if not HEADER.size + 17 <= size <= MAX_BLOB:
+            if not HEADER.size + 17 <= size <= MAX_OBJECT:
                 raise Refused("Tamanho inválido no cofre.")
-            blob = body.read(MAX_BLOB + 1)
+            blob = body.read(MAX_OBJECT + 1)
             if len(blob) != size:
                 raise Refused("Cofre devolveu um envelope incompleto.")
             return blob
@@ -237,6 +306,11 @@ def cli():
             cmd.add_argument("--in", dest="source", required=True)
         cmd.add_argument("--out", required=True)
         cmd.add_argument("--kms-key", required=True)
+        cmd.add_argument("--abe-public", help="parâmetros públicos CP-ABE (mpk.cpabe)")
+        if name in ("wrap", "deposit"):
+            cmd.add_argument("--abe-policy", help="política CP-ABE, por exemplo Manager and Finance")
+        else:
+            cmd.add_argument("--abe-private", help="chave de atributos emitida pela autoridade")
         cmd.add_argument("--nitro", action="store_true", help="exige a libnsm e o Nitro Secure Module")
         if name in ("deposit", "redeem"):
             cmd.add_argument("--bucket", required=True)
@@ -248,15 +322,16 @@ def cli():
     # Não permite dumps de núcleo do próprio processo nem do OpenSSL filho.
     import resource
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    abe = Abe(args)
     kms = Kms(args)
     if args.cmd == "wrap":
-        publish(args.out, kms.wrap(bounded_file(args.source, MAX_INNER)))
+        publish(args.out, abe.wrap(kms.wrap(bounded_file(args.source, MAX_INNER))))
     elif args.cmd == "unwrap":
-        publish(args.out, kms.unwrap(bounded_file(args.source, MAX_BLOB)))
+        publish(args.out, kms.unwrap(abe.unwrap(bounded_file(args.source, MAX_OBJECT))))
     elif args.cmd == "deposit":
         object_id = secrets.token_bytes(32)
         token = "rxt1_" + object_id.hex()
-        blob = kms.wrap(bounded_file(args.source, MAX_INNER), object_id)
+        blob = abe.wrap(kms.wrap(bounded_file(args.source, MAX_INNER), object_id))
         vault = Vault(args)
         # Preserva o identificador se a rede falhar depois de o cofre aceitar a escrita.
         publish(args.out, (token + "\n").encode("ascii"))
@@ -268,7 +343,7 @@ def cli():
         raw = bounded_file(args.token_file, 70)
         token = raw.removesuffix(b"\n").decode("ascii")
         blob = Vault(args).fetch(token)
-        publish(args.out, kms.unwrap(blob, bytes.fromhex(token[5:])))
+        publish(args.out, kms.unwrap(abe.unwrap(blob), bytes.fromhex(token[5:])))
 
 
 if __name__ == "__main__":
