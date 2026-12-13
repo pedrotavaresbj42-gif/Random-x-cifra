@@ -1,3 +1,4 @@
+#include "key_shares.hpp"
 #include "padding_payload.hpp"
 #include "power_guard.hpp"
 #include "power_cancel.hpp"
@@ -82,9 +83,15 @@ void write_new(const std::string& path,const uint8_t* data,size_t size,const Che
 }
 struct Args {
     std::map<std::string,std::string> values;
+    std::vector<std::string> share_paths;
     bool portable=false;
     Args(int argc,char** argv){
         for(int i=2;i<argc;++i){std::string a=argv[i];
+            if(a=="--key-share"){
+                if(i+1==argc||share_paths.size()>=cifra::shares::max_shares)
+                    throw std::invalid_argument("Informe caminhos para ate 32 cotas");
+                share_paths.emplace_back(argv[++i]);continue;
+            }
             if(a=="--portable"){if(portable)throw std::invalid_argument("Opcao duplicada");portable=true;continue;}
             if(a.size()<3||a.substr(0,2)!="--"||i+1==argc||values.count(a))throw std::invalid_argument("Opcao invalida ou sem valor: "+a);
             values[a]=argv[++i];
@@ -95,6 +102,8 @@ struct Args {
     void allow(std::initializer_list<const char*> names,bool use_portable=true)const{
         std::set<std::string> accepted;for(auto s:names)accepted.insert(s);
         for(auto& p:values)if(!accepted.count(p.first))throw std::invalid_argument("Opcao desconhecida: "+p.first);
+        if(!share_paths.empty()&&!accepted.count("--key-share"))
+            throw std::invalid_argument("--key-share nao se aplica a este comando");
         if(portable&&!use_portable)throw std::invalid_argument("--portable nao se aplica a este comando");
     }
 };
@@ -107,6 +116,33 @@ void read_secret(const std::string& path,cifra::SecretKey& secret,const char* la
     SecretBytes bytes;bytes.value=read_file(path,secret.size(),check);
     if(bytes.value.size()!=secret.size())throw std::runtime_error(std::string(label)+" deve ter exatamente 1280 bytes");
     secret.capture(bytes.value.data(),bytes.value.size());
+}
+void read_operation_key(const Args& args,cifra::SecretKey& key,const Check& check){
+    using namespace cifra::shares;
+    if(args.has("--key")==!args.share_paths.empty())
+        throw std::invalid_argument("Informe --key ou cotas --key-share, nao os dois");
+    if(args.has("--key")){read_secret(args.get("--key"),key,"A chave",check);return;}
+    rxsecure::Array<uint8_t,key_size> reconstructed{};
+    std::vector<cifra::Bytes> buffers;
+    buffers.reserve(args.share_paths.size());
+    Cohort cohort;
+    for(const auto& path:args.share_paths){
+        auto part=read_file(path,wire_size,check);
+        cohort.accept(part.data(),part.size());
+        buffers.push_back(std::move(part));
+    }
+    if(!cohort.complete())throw std::invalid_argument("Informe exatamente o limiar de cotas");
+    const auto k=cohort.threshold;
+    for(size_t i=0;i<k;++i){
+        check_input(check);
+        const auto f=weight(cohort.indices.data(),k,i);
+        auto& part=buffers[i];
+        for(size_t j=0;j<key_size;++j)reconstructed[j]^=multiply(f,part[meta_size+j]);
+        cifra::wipe(part.data(),part.size());
+        part.clear();
+    }
+    check_input(check);
+    key.capture(reconstructed.data(),reconstructed.size());
 }
 uint32_t identifier(const std::string& text){
     if(text.empty())throw std::invalid_argument("Identificador vazio");
@@ -167,6 +203,8 @@ void help(){identify();std::cout<<R"(
   policy-advance --policy nova-politica.bin
 
   keygen --in minha-chave.txt --out chave.bin
+  key-split --key chave.bin --threshold K --shares N --out-prefix /pasta/cota
+  seal e unlock aceitam exatamente K opcoes --key-share em vez de --key.
   saltgen --out salt.bin
   ivgen --out iv-central-dia.bin
   iv-derive --central-iv iv-central-dia.bin --day YYYY-MM-DD
@@ -302,6 +340,36 @@ static int run_main(int argc,char** argv){
             auto policy=cifra::Policy::parse(read_file(args.get("--policy"),cifra::POLICY_SIZE,output_check));
             output_check();cifra::advance_policy(policy);std::cout<<"Piso de epoca avancado para "<<policy.epoch<<". Arquivos abaixo deste piso nao serao abertos.\n";return 0;
         }
+        if(command=="key-split"){
+            using namespace cifra::shares;
+            args.allow({"--key","--threshold","--shares","--out-prefix"},false);
+            const unsigned k=identifier(args.get("--threshold")),n=identifier(args.get("--shares"));
+            if(k<2||k>n||n>max_shares)throw std::invalid_argument("Use 2 <= limiar <= total <= 32");
+            const auto& prefix=args.get("--out-prefix");
+            if(prefix.empty())throw std::invalid_argument("Prefixo de saida vazio");
+            rxplatform::DmaWatch watch;
+            auto check=[&](){if(stop_requested())throw std::runtime_error("Operacao interrompida");watch.check();};
+            rxsecure::Array<uint8_t,key_size> original;
+            read_secret(args.get("--key"),original,"A chave",check);
+            SecretBytes coeff;coeff.value.resize((k-1)*key_size);
+            random_bytes(coeff.value.data(),coeff.value.size());
+            rxsecure::Array<uint8_t,wire_size> part{};
+            std::copy_n(reinterpret_cast<const uint8_t*>("RXSHARE1"),8,part.data());
+            part[8]=uint8_t(k);part[9]=uint8_t(n);
+            random_bytes(part.data()+12,16);
+            std::vector<std::unique_ptr<PendingFile>> staged;
+            for(unsigned i=1;i<=n;++i){
+                check();
+                part[10]=uint8_t(i);
+                for(size_t j=0;j<key_size;++j)part[meta_size+j]=eval(original[j],coeff.value.data(),k,j,part[10]);
+                staged.emplace_back(new PendingFile(prefix+"."+std::to_string(i)+".rxshare",part.data(),part.size(),check));
+            }
+            for(auto& file:staged)file->publish();
+            check();
+            for(auto& file:staged)file->retain();
+            std::cout<<"Cotas geradas. Guarde em locais separados; a chave original nao foi alterada.\n";
+            return 0;
+        }
         if(command=="keygen"){
             args.allow({"--in","--out"},false);ensure_new(args.get("--out"));
             rxplatform::DmaWatch output_watch;
@@ -349,12 +417,16 @@ static int run_main(int argc,char** argv){
             std::cout<<"Ficha individual criada para "<<args.get("--day")<<", grupo "<<group<<", usuario "<<user<<".\n";return 0;
         }
         if(command=="seal"){
-            args.allow({"--in","--out","--key","--target-out","--iv-user","--iv-state","--salt","--block","--cover-wav"});
+            args.allow({"--in","--out","--key","--key-share","--target-out","--iv-user","--iv-state","--salt","--block","--cover-wav"});
             const auto& output=args.get("--out");const auto& target_path=args.get("--target-out");
             if(output==target_path)throw std::invalid_argument("Ciphertext e target precisam de arquivos separados");
             const auto& state_path=args.get("--iv-state");
-            for(const auto* name:{"--in","--out","--key","--target-out","--iv-user"})
+            for(const auto* name:{"--in","--out","--target-out","--iv-user"})
                 if(state_path==args.get(name))throw std::invalid_argument("O estado dos IVs precisa de um caminho separado");
+            if(args.has("--key")&&state_path==args.get("--key"))
+                throw std::invalid_argument("O diario nao pode ser a chave");
+            for(const auto& path:args.share_paths)if(state_path==path)
+                throw std::invalid_argument("O diario nao pode ser uma cota de chave");
             for(const auto* name:{"--salt","--block","--cover-wav"})
                 if(args.has(name)&&state_path==args.get(name))throw std::invalid_argument("O estado dos IVs precisa de um caminho separado");
             ensure_new(output);ensure_new(target_path);
@@ -363,7 +435,7 @@ static int run_main(int argc,char** argv){
             output_check();
             cifra::Access access;
             auto assignment=cifra::IvAssignment::parse(read_file(args.get("--iv-user"),cifra::IV_ASSIGNMENT_SIZE,output_check));
-            cifra::Envelope e;Secrets s;read_secret(args.get("--key"),s.key,"A chave",output_check);
+            cifra::Envelope e;Secrets s;read_operation_key(args,s.key,output_check);
             SecretBytes plain;plain.value=read_file(args.get("--in"),cifra::MAX_PLAIN,output_check);
             const size_t padded_size=cifra::padding::size_for(plain.value.size(),cifra::MAX_PLAIN);
             cifra::Bytes cover;
@@ -400,14 +472,14 @@ static int run_main(int argc,char** argv){
         }
         if(command=="info"||command=="unlock"){
             if(command=="info")args.allow({"--in"},false);
-            else args.allow({"--in","--out","--key","--target"});
+            else args.allow({"--in","--out","--key","--key-share","--target"});
             std::unique_ptr<rxplatform::DmaWatch> output_watch;
             auto output_check=[&](){if(stop_requested())throw std::runtime_error("Operacao interrompida");output_watch->check();};
             if(command=="unlock"){output_watch.reset(new rxplatform::DmaWatch());output_check();}
             Secrets s;
             if(command=="unlock"){
                 ensure_new(args.get("--out"));
-                read_secret(args.get("--key"),s.key,"A chave",output_check);
+                read_operation_key(args,s.key,output_check);
                 read_secret(args.get("--target"),s.target,"O target",output_check);
             }
             if(command=="info"){

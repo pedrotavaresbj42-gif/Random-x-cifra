@@ -309,3 +309,10 @@ $(BUILD)/padding-payload-test: tests/cifra/padding_payload.cpp cifra/padding_pay
 padding-test: $(BUILD)/padding-payload-test $(BUILD)/security-v11-tests
 	$(BUILD)/padding-payload-test
 	$(BUILD)/security-v11-tests padding
+
+.PHONY: key-shares-test
+$(BUILD)/key-shares-test: tests/cifra/key_shares.cpp cifra/key_shares.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+key-shares-test: $(BUILD)/key-shares-test
+	$(BUILD)/key-shares-test

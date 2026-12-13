@@ -67,3 +67,5 @@ completo e pode precisar de mais capacidade.
 Isso não altera o bloco, a função Feistel nem a derivação. O provedor
 pode conhecer os bytes de padding e os metadados de rede do pedido;
 a segurança não depende de esses bytes ficarem secretos.
+
+Custódia por cotas K-de-N: consulte [README-CUSTODIA.md](README-CUSTODIA.md).
