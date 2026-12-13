@@ -56,3 +56,5 @@ que escolher preservar uma cópia integral pode continuar a usar `--key`.
    autorização de troca, auditoria e política de expiração. Um token
    opaco referencia o objeto no cofre em vez de carregar uma cópia
    cifrada. Não é uma propriedade do arquivo RXCIFR15 sozinho.
+
+A camada de autorização KMS e o cofre online são documentados em [README-ACESSO.md](README-ACESSO.md).
